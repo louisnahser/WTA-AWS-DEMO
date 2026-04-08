@@ -1,0 +1,333 @@
+# ═══════════════════════════════════════════════════════════════
+#  SERVERLESS RESTAURANT DEMO
+#  Telegram → Webhook Lambda → DynamoDB (Single Table)
+#                             → EventBridge
+#                                   ↓
+#                          KitchenService (simulate cooking)
+#                                   ↓
+#                          NotificationService → Telegram DM
+# ═══════════════════════════════════════════════════════════════
+#
+#  Syntax-Hilfe:
+#    !Ref <Name>         → gibt den Wert einer anderen Ressource zurück
+#    !Sub "text-${Var}"  → ersetzt ${Var} durch den tatsächlichen Wert
+#    !GetAtt <Name>.Arn  → holt ein Attribut einer Ressource
+#
+# ═══════════════════════════════════════════════════════════════
+
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Event-Driven Restaurant Demo – Clean Architecture
+
+# ── PARAMETER ──────────────────────────────────────────────────
+
+Parameters:
+  Umgebung:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  TelegramBotToken:
+    Type: String
+    Default: "dummy"
+    Description: Dein Telegram Bot Token (vom BotFather)
+
+# ── GLOBALS ────────────────────────────────────────────────────
+
+Globals:
+  Function:
+    Runtime: python3.11
+    MemorySize: 128
+    Timeout: 10
+
+# ── RESOURCES ──────────────────────────────────────────────────
+
+Resources:
+  # ── DATENBANK (Single Table Design) ──────────────────────────
+  # Speichert sowohl Konversations-Zustände (PK="CHAT#<id>")
+  # als auch reine Bestellungen (PK="ORDER#<id>")
+
+  RestaurantAppTable:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      TableName: !Sub "RestaurantApp-${Umgebung}"
+      PrimaryKey:
+        Name: PK
+        Type: String
+      # <String | Number | Binary> Type: String
+      # ProvisionedThroughput:
+      #   ReadCapacityUnits: Integer
+      #   WriteCapacityUnits: Integer
+      # SSESpecification:
+      #   SSEEnabled: Boolean
+      # TableName: String
+      # Tags: Map
+      # PointInTimeRecoverySpecification:
+      #   PointInTimeRecoveryEnabled: Boolean
+
+  # ── EVENT BUS ────────────────────────────────────────────────
+
+  OrderEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub "RestaurantOrderBus-${Umgebung}"
+      # DeadLetterConfig:
+      #   Arn: String
+      # Description: String
+      # EventSourceName: String
+      # KmsKeyIdentifier: String
+      # Policy: JSON
+      # Tags:
+      #   - Key: String
+      #     Value: String
+
+  # ── ORDER MANAGER (REST API – bleibt für direkte API-Calls) ──
+
+  OrderManagerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: order_manager/
+      Handler: order_manager.lambda_handler
+      # Architectures: List
+      # AutoPublishAlias: String
+      # AutoPublishAliasAllProperties: Boolean
+      # AutoPublishCodeSha256: String
+      # CodeSigningConfigArn: String
+      # DeadLetterQueue:
+      #   <SQS | SNS> Type: String
+      #   TargetArn: String
+      # DeploymentPreference:
+      #   <Canary10Percent10Minutes | Linear10PercentEvery1Minute | AllAtOnce> Type: String
+      #   Enabled: Boolean
+      #   Alarms: List
+      #   Hooks:
+      #     PreTraffic: String
+      #     PostTraffic: String
+      #   Role: String
+      #   TriggerConfigurations: List
+      #   PassthroughCondition: Boolean
+      # Description: String
+      # EphemeralStorage:
+      #   <512 – 10240> Size: Integer
+      # EventInvokeConfig:
+      #   MaximumEventAgeInSeconds: Integer
+      #   MaximumRetryAttempts: Integer
+      #   DestinationConfig:
+      #     OnSuccess:
+      #       <SQS | SNS | Lambda | EventBridge> Type: String
+      #       Destination: String
+      #     OnFailure:
+      #       <SQS | SNS | Lambda | EventBridge> Type: String
+      #       Destination: String
+      # FileSystemConfigs: List
+      # FunctionName: String
+      # FunctionUrlConfig:
+      #   <AWS_IAM | NONE> AuthType: String
+      #   <BUFFERED | RESPONSE_STREAM> InvokeMode: String
+      #   Cors:
+      #     AllowCredentials: Boolean
+      #     AllowHeaders: List
+      #     <GET | PUT | HEAD | POST | PATCH | DELETE | *> AllowMethods: List
+      #     AllowOrigins: List
+      #     ExposeHeaders: List
+      #     <0 – 86400> MaxAge: Integer
+      # ImageConfig:
+      #   Command: List
+      #   EntryPoint: List
+      #   WorkingDirectory: String
+      # ImageUri: String
+      # InlineCode: String
+      # KmsKeyArn: String
+      # Layers: List
+      # LoggingConfig:
+      #   <TRACE | DEBUG | INFO | WARN | ERROR | FATAL> ApplicationLogLevel: String
+      #   <Text | JSON> LogFormat: String
+      #   LogGroup: String
+      #   <DEBUG | INFO | WARN> SystemLogLevel: String
+      # <128 – 10240> MemorySize: Integer
+      # PackageType: String
+      # PermissionsBoundary: String
+      # ProvisionedConcurrencyConfig:
+      #   ProvisionedConcurrentExecutions: Integer
+      # ReservedConcurrentExecutions: Integer
+      # Role: String
+      # Runtime: String
+      # RuntimeManagementConfig:
+      #   <Auto | FunctionUpdate | Manual> UpdateRuntimeOn: String
+      #   RuntimeVersionArn: String
+      # SnapStart:
+      #   <PublishedVersions | None> ApplyOn: String
+      # Tags: Map
+      # <1 – 900> Timeout: Integer
+      # <Active | PassThrough> Tracing: String
+      # VpcConfig:
+      #   SecurityGroupIds: List
+      #   SubnetIds: List
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref RestaurantAppTable
+          BUS_NAME: !Ref OrderEventBus
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt RestaurantAppTable.Arn
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref OrderEventBus
+      Events:
+        BestellungAufgeben:
+          Type: Api
+          Properties:
+            Path: /orders
+            Method: post
+            # Auth:
+            #   ApiKeyRequired: Boolean
+            #   AuthorizationScopes: List
+            #   <AWS_IAM | NONE | AuthorizerLogicalId> Authorizer: String
+            #   InvokeRole: String
+            #   OverrideApiAuth: Boolean
+            #   ResourcePolicy:
+            #     AwsAccountWhitelist: List
+            #     AwsAccountBlacklist: List
+            #     CustomStatements: List
+            #     IpRangeWhitelist: List
+            #     IpRangeBlacklist: List
+            #     SourceVpcWhitelist: List
+            #     SourceVpcBlacklist: List
+            # RequestModel:
+            #   Model: String
+            #   Required: Boolean
+            #   ValidateBody: Boolean
+            #   ValidateParameters: Boolean
+            # RequestParameters: List
+            # RestApiId: String
+            # <50 – 29000> TimeoutInMillis: Integer
+        BestellungAbrufen:
+          Type: Api
+          Properties:
+            Path: /orders/{orderId}
+            Method: get
+            # Auth:
+            #   ApiKeyRequired: Boolean
+            #   AuthorizationScopes: List
+            #   <AWS_IAM | NONE | AuthorizerLogicalId> Authorizer: String
+            #   InvokeRole: String
+            #   OverrideApiAuth: Boolean
+            #   ResourcePolicy:
+            #     AwsAccountWhitelist: List
+            #     AwsAccountBlacklist: List
+            #     CustomStatements: List
+            #     IpRangeWhitelist: List
+            #     IpRangeBlacklist: List
+            #     SourceVpcWhitelist: List
+            #     SourceVpcBlacklist: List
+            # RequestModel:
+            #   Model: String
+            #   Required: Boolean
+            #   ValidateBody: Boolean
+            #   ValidateParameters: Boolean
+            # RequestParameters: List
+            # RestApiId: String
+            # <50 – 29000> TimeoutInMillis: Integer
+
+  # ── KITCHEN SERVICE (EventBridge → Lambda) ────────────────────
+
+  KitchenServiceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: kitchen_service/
+      Handler: kitchen_service.lambda_handler
+      Timeout: 90
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref RestaurantAppTable
+          BUS_NAME: !Ref OrderEventBus
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt RestaurantAppTable.Arn
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref OrderEventBus
+      Events:
+        KitchenRule:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref OrderEventBus
+            Pattern:
+              source:
+                - "restaurant.orders"
+              detail-type:
+                - "NewOrderPlaced"
+
+  # ── NOTIFICATION SERVICE (EventBridge → Lambda → Telegram DM) ─
+
+  NotificationServiceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: notification_service/
+      Handler: notification_service.lambda_handler
+      Environment:
+        Variables:
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+      Events:
+        NotificationRule:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref OrderEventBus
+            Pattern:
+              source:
+                - "restaurant.kitchen"
+              detail-type:
+                - "OrderReady"
+
+  # ── TELEGRAM WEBHOOK (API Gateway → Lambda) ───────────────────
+  # Handles the full ordering wizard:
+  # /bestellen → ASK_NAME → ASK_ITEM → CONFIRM → (Rick Roll) → order placed
+
+  TelegramWebhookFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: telegram_webhook/
+      Handler: telegram_webhook.lambda_handler
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref RestaurantAppTable
+          BUS_NAME: !Ref OrderEventBus
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt RestaurantAppTable.Arn
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref OrderEventBus
+      Events:
+        WebhookEvent:
+          Type: Api
+          Properties:
+            Path: /telegram
+            Method: post
+
+# ── OUTPUTS ────────────────────────────────────────────────────
+
+Outputs:
+  ApiUrl:
+    Description: "REST API URL"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+  TelegramWebhookUrl:
+    Description: "Telegram Webhook URL – register this with setWebhook"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/telegram"
+  RestaurantAppTabelle:
+    Description: "DynamoDB Table (Single Table Design)"
+    Value: !Ref RestaurantAppTable
+  EventBusArn:
+    Description: "EventBridge Bus ARN"
+    Value: !GetAtt OrderEventBus.Arn
