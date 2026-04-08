@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 
 import boto3
 
+# ── INITIALISIERUNG ───────────────────────────────────────────────────────────
+
 dynamodb = boto3.resource("dynamodb")
 eventbridge = boto3.client("events")
 
@@ -14,7 +16,7 @@ BUS_NAME = os.environ["BUS_NAME"]
 db_table = dynamodb.Table(TABLE_NAME)
 
 
-# ── HTML Templates ────────────────────────────────────────────────────────────
+# ── HTML TEMPLATES ────────────────────────────────────────────────────────────
 
 ORDER_FORM_HTML = """<!DOCTYPE html>
 <html lang="de">
@@ -176,18 +178,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 </html>"""
 
 
-# ── Route Handlers ────────────────────────────────────────────────────────────
+# ── HELPER ────────────────────────────────────────────────────────────────────
 
-def html_response(html):
-    return {"statusCode": 200, "headers": {"Content-Type": "text/html"}, "body": html}
-
-
-def handle_create_order(event):
-    body = json.loads(event.get("body", "{}"))
-    customer = body.get("customer", "Gast")
-    item = body.get("item", "Unbekannt")
-    chat_id = body.get("chatId")
-
+def bestellung_speichern(customer, item, chat_id=None):
+    """Legt eine neue Bestellung in DynamoDB an und gibt die Order-ID zurück."""
     order_id = str(uuid.uuid4())
     timestamp = datetime.now(timezone.utc).isoformat()
 
@@ -200,46 +194,75 @@ def handle_create_order(event):
         "progress": "0%",
         "timestamp": timestamp,
     })
+    return order_id
 
-    event_detail = {"orderId": order_id, "customer": customer, "item": item}
-    if chat_id:
-        event_detail["chatId"] = str(chat_id)
 
+def event_senden(source, detail_type, detail):
+    """Legt ein neues Event auf den EventBridge Bus."""
     eventbridge.put_events(Entries=[{
-        "Source": "restaurant.orders",
-        "DetailType": "NewOrderPlaced",
-        "Detail": json.dumps(event_detail),
+        "Source": source,
+        "DetailType": detail_type,
+        "Detail": json.dumps(detail),
         "EventBusName": BUS_NAME,
     }])
 
-    return {
-        "statusCode": 200,
-        "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"},
-        "body": json.dumps({"message": "Bestellung empfangen!", "orderId": order_id, "item": item}),
-    }
 
-
-def handle_list_orders():
+def alle_bestellungen_laden():
+    """Liest alle Bestellungen aus DynamoDB (für das Dashboard)."""
     result = db_table.scan(
         FilterExpression="begins_with(PK, :prefix)",
         ExpressionAttributeValues={":prefix": "ORDER#"},
     )
-    orders = result.get("Items", [])
+    return result.get("Items", [])
+
+
+def html_response(html):
+    """Gibt eine HTML-Seite als API Gateway Response zurück."""
+    return {"statusCode": 200, "headers": {"Content-Type": "text/html"}, "body": html}
+
+
+def json_response(data):
+    """Gibt JSON als API Gateway Response zurück (mit CORS)."""
     return {
         "statusCode": 200,
         "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"},
-        "body": json.dumps(orders, default=str),
+        "body": json.dumps(data, default=str),
     }
 
 
+# ── HANDLER ───────────────────────────────────────────────────────────────────
+
 def lambda_handler(event, context):
+    """Zentraler Router für alle HTTP-Anfragen.
+    Bedient 4 Routen: Bestellformular, Dashboard, Bestellung aufgeben, alle Bestellungen."""
+
     method = event.get("httpMethod", "GET")
     path = event.get("path", "/")
 
+    # Seiten ausliefern
     if method == "GET" and path.endswith("/dashboard"):
         return html_response(DASHBOARD_HTML)
+
     if method == "GET" and path.endswith("/orders"):
-        return handle_list_orders()
+        return json_response(alle_bestellungen_laden())
+
+    # Neue Bestellung entgegennehmen
     if method == "POST" and path.endswith("/orders"):
-        return handle_create_order(event)
+        body = json.loads(event.get("body", "{}"))
+        customer = body.get("customer", "Gast")
+        item = body.get("item", "Unbekannt")
+        chat_id = body.get("chatId")
+
+        # 1. In Datenbank speichern
+        order_id = bestellung_speichern(customer, item, chat_id)
+
+        # 2. Event an die Küche senden
+        detail = {"orderId": order_id, "customer": customer, "item": item}
+        if chat_id:
+            detail["chatId"] = str(chat_id)
+        event_senden("restaurant.orders", "NewOrderPlaced", detail)
+
+        return json_response({"message": "Bestellung empfangen!", "orderId": order_id, "item": item})
+
+    # Startseite (Bestellformular)
     return html_response(ORDER_FORM_HTML)
