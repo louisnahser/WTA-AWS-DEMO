@@ -1,6 +1,29 @@
+# ═══════════════════════════════════════════════════════════════
+#  RESTAURANT LIVE DEMO
+#  Handy (QR-Code) → Bestellformular (HTML)
+#                        ↓ POST /orders
+#                   OrderManager Lambda → DynamoDB (Single Table)
+#                                       → EventBridge
+#                                             ↓
+#                                    KitchenService (15s Kochsimulation)
+#                                             ↓
+#                                    NotificationService → Telegram DM
+#
+#  Dashboard (Beamer): GET /dashboard → pollt GET /orders alle 2s
+# ═══════════════════════════════════════════════════════════════
+#
+#  Syntax-Hilfe:
+#    !Ref <Name>         → gibt den Wert einer anderen Ressource zurück
+#    !Sub "text-${Var}"  → ersetzt ${Var} durch den tatsächlichen Wert
+#    !GetAtt <Name>.Arn  → holt ein Attribut einer Ressource
+#
+# ═══════════════════════════════════════════════════════════════
+
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: Restaurant Live Demo – Serverless Event-Driven Architecture
+
+# ── PARAMETER ──────────────────────────────────────────────────
 
 Parameters:
   Umgebung:
@@ -12,15 +35,21 @@ Parameters:
     Default: "dummy"
     Description: Telegram Bot Token (vom BotFather)
 
+# ── GLOBALS ────────────────────────────────────────────────────
+
 Globals:
   Function:
     Runtime: python3.11
     MemorySize: 128
     Timeout: 10
 
+# ── RESOURCES ──────────────────────────────────────────────────
+
 Resources:
 
-  # ── Datenbank ──
+  # ── DATENBANK (Single Table Design) ──────────────────────────
+  # Speichert Bestellungen (PK="ORDER#<uuid>")
+
   RestaurantAppTable:
     Type: AWS::Serverless::SimpleTable
     Properties:
@@ -28,19 +57,119 @@ Resources:
       PrimaryKey:
         Name: PK
         Type: String
+      # <String | Number | Binary> Type: String
+      # ProvisionedThroughput:
+      #   ReadCapacityUnits: Integer
+      #   WriteCapacityUnits: Integer
+      # SSESpecification:
+      #   SSEEnabled: Boolean
+      # Tags: Map
+      # PointInTimeRecoverySpecification:
+      #   PointInTimeRecoveryEnabled: Boolean
 
-  # ── Event Bus ──
+  # ── EVENT BUS ────────────────────────────────────────────────
+
   OrderEventBus:
     Type: AWS::Events::EventBus
     Properties:
       Name: !Sub "RestaurantOrderBus-${Umgebung}"
+      # DeadLetterConfig:
+      #   Arn: String
+      # Description: String
+      # EventSourceName: String
+      # KmsKeyIdentifier: String
+      # Policy: JSON
+      # Tags:
+      #   - Key: String
+      #     Value: String
 
-  # ── Order Manager (REST API + HTML Pages) ──
+  # ── ORDER MANAGER (REST API + HTML Pages) ────────────────────
+  # Bedient 4 Routen:
+  #   GET  /           → Bestellformular (HTML)
+  #   GET  /dashboard  → Live-Dashboard (HTML)
+  #   POST /orders     → Bestellung aufgeben (JSON)
+  #   GET  /orders     → Alle Bestellungen (JSON, fürs Dashboard-Polling)
+
   OrderManagerFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: order_manager/
       Handler: order_manager.lambda_handler
+      # Architectures: List
+      # AutoPublishAlias: String
+      # AutoPublishAliasAllProperties: Boolean
+      # AutoPublishCodeSha256: String
+      # CodeSigningConfigArn: String
+      # DeadLetterQueue:
+      #   <SQS | SNS> Type: String
+      #   TargetArn: String
+      # DeploymentPreference:
+      #   <Canary10Percent10Minutes | Linear10PercentEvery1Minute | AllAtOnce> Type: String
+      #   Enabled: Boolean
+      #   Alarms: List
+      #   Hooks:
+      #     PreTraffic: String
+      #     PostTraffic: String
+      #   Role: String
+      #   TriggerConfigurations: List
+      #   PassthroughCondition: Boolean
+      # Description: String
+      # EphemeralStorage:
+      #   <512 – 10240> Size: Integer
+      # EventInvokeConfig:
+      #   MaximumEventAgeInSeconds: Integer
+      #   MaximumRetryAttempts: Integer
+      #   DestinationConfig:
+      #     OnSuccess:
+      #       <SQS | SNS | Lambda | EventBridge> Type: String
+      #       Destination: String
+      #     OnFailure:
+      #       <SQS | SNS | Lambda | EventBridge> Type: String
+      #       Destination: String
+      # FileSystemConfigs: List
+      # FunctionName: String
+      # FunctionUrlConfig:
+      #   <AWS_IAM | NONE> AuthType: String
+      #   <BUFFERED | RESPONSE_STREAM> InvokeMode: String
+      #   Cors:
+      #     AllowCredentials: Boolean
+      #     AllowHeaders: List
+      #     <GET | PUT | HEAD | POST | PATCH | DELETE | *> AllowMethods: List
+      #     AllowOrigins: List
+      #     ExposeHeaders: List
+      #     <0 – 86400> MaxAge: Integer
+      # ImageConfig:
+      #   Command: List
+      #   EntryPoint: List
+      #   WorkingDirectory: String
+      # ImageUri: String
+      # InlineCode: String
+      # KmsKeyArn: String
+      # Layers: List
+      # LoggingConfig:
+      #   <TRACE | DEBUG | INFO | WARN | ERROR | FATAL> ApplicationLogLevel: String
+      #   <Text | JSON> LogFormat: String
+      #   LogGroup: String
+      #   <DEBUG | INFO | WARN> SystemLogLevel: String
+      # <128 – 10240> MemorySize: Integer
+      # PackageType: String
+      # PermissionsBoundary: String
+      # ProvisionedConcurrencyConfig:
+      #   ProvisionedConcurrentExecutions: Integer
+      # ReservedConcurrentExecutions: Integer
+      # Role: String
+      # Runtime: String
+      # RuntimeManagementConfig:
+      #   <Auto | FunctionUpdate | Manual> UpdateRuntimeOn: String
+      #   RuntimeVersionArn: String
+      # SnapStart:
+      #   <PublishedVersions | None> ApplyOn: String
+      # Tags: Map
+      # <1 – 900> Timeout: Integer
+      # <Active | PassThrough> Tracing: String
+      # VpcConfig:
+      #   SecurityGroupIds: List
+      #   SubnetIds: List
       Environment:
         Variables:
           TABLE_NAME: !Ref RestaurantAppTable
@@ -61,6 +190,28 @@ Resources:
           Properties:
             Path: /
             Method: get
+            # Auth:
+            #   ApiKeyRequired: Boolean
+            #   AuthorizationScopes: List
+            #   <AWS_IAM | NONE | AuthorizerLogicalId> Authorizer: String
+            #   InvokeRole: String
+            #   OverrideApiAuth: Boolean
+            #   ResourcePolicy:
+            #     AwsAccountWhitelist: List
+            #     AwsAccountBlacklist: List
+            #     CustomStatements: List
+            #     IpRangeWhitelist: List
+            #     IpRangeBlacklist: List
+            #     SourceVpcWhitelist: List
+            #     SourceVpcBlacklist: List
+            # RequestModel:
+            #   Model: String
+            #   Required: Boolean
+            #   ValidateBody: Boolean
+            #   ValidateParameters: Boolean
+            # RequestParameters: List
+            # RestApiId: String
+            # <50 – 29000> TimeoutInMillis: Integer
         Dashboard:
           Type: Api
           Properties:
@@ -77,7 +228,10 @@ Resources:
             Path: /orders
             Method: get
 
-  # ── Kitchen Service (EventBridge → Lambda) ──
+  # ── KITCHEN SERVICE (EventBridge → Lambda) ────────────────────
+  # Empfängt "NewOrderPlaced" Events und simuliert 15s Kochen
+  # Status-Updates: ORDERED → PREPARING (33%, 66%) → READY (100%)
+
   KitchenServiceFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -105,7 +259,9 @@ Resources:
               source: ["restaurant.orders"]
               detail-type: ["NewOrderPlaced"]
 
-  # ── Notification Service (EventBridge → Lambda → Telegram) ──
+  # ── NOTIFICATION SERVICE (EventBridge → Lambda → Telegram DM) ─
+  # Empfängt "OrderReady" Events und sendet Telegram-Nachricht
+
   NotificationServiceFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -122,6 +278,8 @@ Resources:
             Pattern:
               source: ["restaurant.kitchen"]
               detail-type: ["OrderReady"]
+
+# ── OUTPUTS ────────────────────────────────────────────────────
 
 Outputs:
   ApiUrl:
