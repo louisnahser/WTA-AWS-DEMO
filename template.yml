@@ -46,7 +46,6 @@ Globals:
 # ── RESOURCES ──────────────────────────────────────────────────
 
 Resources:
-
   # ── DATENBANK (Single Table Design) ──────────────────────────
   # Speichert Bestellungen (PK="ORDER#<uuid>")
 

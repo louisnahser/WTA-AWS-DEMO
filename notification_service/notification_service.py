@@ -28,7 +28,6 @@ def telegram_nachricht_senden(chat_id, text):
     except Exception as e:
         print(f"[FEHLER] Telegram API: {e}")
 
-
 # ── HANDLER ───────────────────────────────────────────────────────────────────
 
 def lambda_handler(event, context):
