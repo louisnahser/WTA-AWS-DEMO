@@ -1,4 +1,25 @@
+# macOS
+.DS_Store
+
+# AWS SAM build artifacts
 .aws-sam/
+
+# Python
 __pycache__/
-*.pyc
-docs/superpowers/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Environment / secrets
+.env
+.env.*
+*.pem
+*.key
